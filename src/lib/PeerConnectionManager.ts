@@ -33,7 +33,27 @@ export class PeerConnectionManager {
           { urls: 'stun:stun2.l.google.com:19302' },
           { urls: 'stun:stun3.l.google.com:19302' },
           { urls: 'stun:stun4.l.google.com:19302' },
-          { urls: 'stun:global.stun.twilio.com:3478' }
+          { urls: 'stun:global.stun.twilio.com:3478' },
+          // TURN servers: needed when two people are on different
+          // networks/NATs and can't connect directly (this is what was
+          // causing "only see myself"). Free test credentials from
+          // Open Relay Project — fine to test with, but rate-limited/shared,
+          // so swap in your own TURN credentials before real users rely on it.
+          {
+            urls: 'turn:relay.metered.ca:80',
+            username: 'openrelayproject',
+            credential: 'openrelayproject',
+          },
+          {
+            urls: 'turn:relay.metered.ca:443',
+            username: 'openrelayproject',
+            credential: 'openrelayproject',
+          },
+          {
+            urls: 'turn:relay.metered.ca:443?transport=tcp',
+            username: 'openrelayproject',
+            credential: 'openrelayproject',
+          },
         ],
         sdpSemantics: 'unified-plan'
       }
@@ -65,20 +85,7 @@ export class PeerConnectionManager {
     // Handle incoming calls
     this.peer.on('call', (call) => {
       console.log('Incoming call from:', call.peer);
-      let answerStream = this.localStream;
-      if (!answerStream) {
-        try {
-          const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-          const dest = ctx.createMediaStreamDestination();
-          answerStream = dest.stream;
-          const canvas = document.createElement('canvas');
-          canvas.width = 2; canvas.height = 2;
-          const canvasStream = canvas.captureStream(0);
-          const videoTrack = canvasStream.getVideoTracks()[0];
-          if (videoTrack) answerStream.addTrack(videoTrack);
-        } catch(e) {}
-      }
-      call.answer(answerStream);
+      call.answer(this.localStream);
       
       call.on('stream', (remoteStream) => {
         const userName = call.metadata?.userName || 'Student';
@@ -125,18 +132,6 @@ export class PeerConnectionManager {
         const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
         const dest = ctx.createMediaStreamDestination();
         callStream = dest.stream;
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = 2;
-          canvas.height = 2;
-          const canvasStream = canvas.captureStream(0); // 0 fps
-          const videoTrack = canvasStream.getVideoTracks()[0];
-          if (videoTrack) {
-            callStream.addTrack(videoTrack);
-          }
-        } catch (err) {
-          console.warn("Could not create dummy video track", err);
-        }
       } catch (e) {
         console.warn("Could not create dummy stream", e);
       }
@@ -186,52 +181,53 @@ export class PeerConnectionManager {
     this.onStreamCallback = callback;
   }
 
+  /**
+   * Replaces the outgoing video track on every active call (e.g. switching
+   * between camera and screen share) without tearing down the connection.
+   * If a call has no video sender yet (e.g. camera permission was never
+   * granted), adds the track instead, which triggers WebRTC renegotiation.
+   * Also updates localStream so future calls (peers who join later) get
+   * the current track too.
+   */
+  public replaceVideoTrack(newTrack: MediaStreamTrack) {
+    this.calls.forEach((call) => {
+      const pc = call.peerConnection;
+      if (!pc) {
+        console.warn('No peerConnection yet for', call.peer, '- track not sent');
+        return;
+      }
+
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+
+      if (sender) {
+        console.log('Replacing existing video track for', call.peer);
+        sender.replaceTrack(newTrack).catch((err) => {
+          console.warn('Failed to replace track for peer', call.peer, err);
+        });
+      } else {
+        console.log('No existing video sender for', call.peer, '- adding track instead');
+        try {
+          pc.addTrack(newTrack, this.localStream ?? new MediaStream([newTrack]));
+        } catch (err) {
+          console.warn('Failed to add track for peer', call.peer, err);
+        }
+      }
+    });
+
+    if (this.localStream) {
+      const oldVideoTrack = this.localStream.getVideoTracks()[0];
+      if (oldVideoTrack) {
+        this.localStream.removeTrack(oldVideoTrack);
+      }
+      this.localStream.addTrack(newTrack);
+    }
+  }
+
   public onUserLeft(callback: (peerId: string) => void) {
     this.onUserLeftCallback = callback;
   }
 
-
-  public replaceStream(newStream?: MediaStream) {
-    let actualStream = newStream;
-    if (!actualStream) {
-      try {
-        const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-        const dest = ctx.createMediaStreamDestination();
-        actualStream = dest.stream;
-        const canvas = document.createElement('canvas');
-        canvas.width = 2; canvas.height = 2;
-        const canvasStream = canvas.captureStream(0);
-        const videoTrack = canvasStream.getVideoTracks()[0];
-        if (videoTrack) actualStream.addTrack(videoTrack);
-      } catch(e) {}
-    }
-    
-    this.localStream = actualStream;
-    if (!actualStream) return;
-
-    this.calls.forEach(call => {
-      if (call.peerConnection) {
-        const senders = call.peerConnection.getSenders();
-        
-        // Handle Audio
-        const audioTrack = actualStream.getAudioTracks()[0];
-        const audioSender = senders.find(s => s.track && s.track.kind === 'audio');
-        if (audioSender && audioTrack) {
-          audioSender.replaceTrack(audioTrack);
-        }
-
-        // Handle Video
-        const videoTrack = actualStream.getVideoTracks()[0];
-        const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-        if (videoSender && videoTrack) {
-          videoSender.replaceTrack(videoTrack);
-        }
-      }
-    });
-  }
-
   public getPeerId() {
-
     return this.peer.id;
   }
 
