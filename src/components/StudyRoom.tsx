@@ -670,8 +670,11 @@ const StudyRoom: React.FC<StudyRoomProps> = ({ roomId, onLeave, onJoinRoom, lang
         screenTrackRef.current = null;
         
         // Re-call everyone with the camera stream
-        if (peerManagerRef.current) {
-           peerManagerRef.current.replaceStream(streamRef.current || undefined);
+        if (peerManagerRef.current && streamRef.current) {
+          const camTrack = streamRef.current.getVideoTracks()[0];
+          if (camTrack) {
+            peerManagerRef.current.replaceVideoTrack(camTrack);
+          }
         }
       }
       setIsScreenSharing(false);
@@ -700,10 +703,7 @@ const StudyRoom: React.FC<StudyRoomProps> = ({ roomId, onLeave, onJoinRoom, lang
       
       // Update peers
       if (peerManagerRef.current) {
-        const currentAudio = streamRef.current?.getAudioTracks()[0];
-        const newStream = new MediaStream([screenTrack]);
-        if (currentAudio) newStream.addTrack(currentAudio);
-        peerManagerRef.current.replaceStream(newStream);
+        peerManagerRef.current.replaceVideoTrack(screenTrack);
       }
       
     } catch (e) {
