@@ -11,7 +11,7 @@ async function startServer() {
   // Initialize Signaling Server (PeerJS + Socket.io)
   setupSignalingServer(httpServer, app);
 
-  const PORT = 3000;
+  const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
 
   // API routes
   app.get("/api/health", (req, res) => {
