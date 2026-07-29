@@ -27,7 +27,15 @@ export function setupSignalingServer(httpServer: HttpServer, app: any) {
     cors: {
       origin: "*",
       methods: ["GET", "POST"]
-    }
+    },
+    // Defaults are pingInterval: 25000, pingTimeout: 20000. A few browsers
+    // (esp. during the native getDisplayMedia screen-picker dialog) can
+    // freeze a tab's JS long enough to blow through the default timeout,
+    // which silently disconnects the socket, drops the user from the
+    // room roster below, and broadcasts a false "user-left" to everyone
+    // else even though the user never actually left. Widen the window.
+    pingInterval: 25000,
+    pingTimeout: 30000
   });
 
   const rooms: Record<string, UserData[]> = {};

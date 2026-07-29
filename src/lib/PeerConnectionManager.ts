@@ -67,6 +67,19 @@ export class PeerConnectionManager {
       console.log('My Peer ID:', id);
     });
 
+    // PeerJS's own signaling connection (separate from the Socket.io one)
+    // can drop out from under us too - most commonly when the browser's
+    // getDisplayMedia() screen-picker dialog freezes the tab long enough
+    // to miss a heartbeat. When that happens, any renegotiation needed to
+    // send a *new* track (e.g. switching to screen share) has nowhere to
+    // go, so the other side never sees it - even though our local preview
+    // looks fine. Reconnect to restore the signaling channel (this keeps
+    // the same peer ID when possible).
+    this.peer.on('disconnected', () => {
+      console.warn('PeerJS signaling connection lost, attempting to reconnect...');
+      this.peer.reconnect();
+    });
+
     this.peer.on('error', (err: any) => {
       console.warn('PeerJS connection warning:', err);
       if (err?.type === 'peer-unavailable') {

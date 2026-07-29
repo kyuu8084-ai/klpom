@@ -388,14 +388,39 @@ const StudyRoom: React.FC<StudyRoomProps> = ({ roomId, onLeave, onJoinRoom, lang
     });
     console.log("Attempting to connect to signaling server at:", window.location.origin);
     
+    // "connect" fires on the very first connection AND on every successful
+    // reconnect after a drop. We use hasConnectedBefore to tell those apart.
+    let hasConnectedBefore = false;
     socketRef.current.on("connect", () => {
       console.log("Connected to signaling server! Socket ID:", socketRef.current.id);
+
+      if (hasConnectedBefore) {
+        // This is a reconnect (e.g. the browser's screen-share picker froze
+        // the tab long enough to hit the signaling server's ping timeout).
+        // The server already dropped us from its room roster on the old
+        // socket and told everyone else we "left". Re-join so we show back
+        // up in the participant list. Without this, the peer-to-peer media
+        // connection can keep running (so you never "left" from your own
+        // point of view) while everyone else's participant list drops you.
+        console.log("This is a reconnect, re-joining room...");
+        const myId = peerManagerRef.current?.getPeerId() || myPeerId;
+        if (myId) {
+          socketRef.current.emit("join-room", { roomId, peerId: myId, userName: currentUserName });
+          socketRef.current.emit("media-state", {
+            roomId,
+            peerId: myId,
+            isCameraOff: streamRef.current ? !streamRef.current.getVideoTracks()[0]?.enabled : true,
+            isScreenSharing: !!screenTrackRef.current,
+          });
+        }
+      }
+      hasConnectedBefore = true;
     });
 
     socketRef.current.on("connect_error", (err: any) => {
       console.error("Signaling connection error details:", err.message, err.type, err.context);
     });
-    
+
     const currentUserName = myUserName;
     
     const initPeerManager = (stream?: MediaStream) => {
